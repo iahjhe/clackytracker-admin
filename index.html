@@ -1,16 +1,17 @@
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
-  <title>Clucky Tracker - Admin Dashboard</title>
+  <title>Clucky Tracker Pro - Admin Dashboard | Weight, Height & Filters</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Firebase SDKs (Modular v9+) -->
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-app.js";
-    import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, updateDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-firestore.js";
-    import { getStorage, ref, uploadBytes, getDownloadURL, deleteObject } from "https://www.gstatic.com/firebasejs/12.12.0/firebase-storage.js";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js";
+    import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, updateDoc, query, orderBy } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-firestore.js";
 
-    // Your Firebase Config
+    // Firebase Configuration (Your existing config)
 const firebaseConfig = {
   apiKey: "AIzaSyDgCSWeI5U_0ICpt74LZSBYTGOxjCiZ_rY",
   authDomain: "kcpeventattendance-ed928.firebaseapp.com",
@@ -21,22 +22,12 @@ const firebaseConfig = {
   appId: "1:883832899509:web:1eb87d43b7f08d00347bfc",
   measurementId: "G-5DML247JQW"
 };
-
+    
     const app = initializeApp(firebaseConfig);
     const db = getFirestore(app);
-    const storage = getStorage(app);
     const chickensCollection = collection(db, "chickens");
 
-    // Fixed credentials
-    const FIXED_USERNAME = "admin";
-    const FIXED_PASSWORD = "chicken123";
-
-    // DOM elements
-    const loginOverlay = document.getElementById("loginOverlay");
-    const loginForm = document.getElementById("loginForm");
-    const loginError = document.getElementById("loginError");
-    const adminContent = document.getElementById("adminContent");
-    const logoutBtn = document.getElementById("logoutBtn");
+    // ------------------- DOM Elements -------------------
     const chickenForm = document.getElementById("chickenForm");
     const chickenIdInput = document.getElementById("chickenId");
     const nameInput = document.getElementById("name");
@@ -46,54 +37,26 @@ const firebaseConfig = {
     const weightInput = document.getElementById("weight");
     const heightInput = document.getElementById("height");
     const notesInput = document.getElementById("notes");
-    const imageInput = document.getElementById("imageInput");
-    const currentImagePreview = document.getElementById("currentImagePreview");
     const formTitle = document.getElementById("formTitle");
     const cancelEditBtn = document.getElementById("cancelEdit");
     const chickenListDiv = document.getElementById("chickenList");
     const loadingDiv = document.getElementById("loading");
     const emptyState = document.getElementById("emptyState");
+    
+    // Filter elements
+    const breedFilter = document.getElementById("breedFilter");
+    const colorFilter = document.getElementById("colorFilter");
+    const ageFilter = document.getElementById("ageFilter");
+    const applyFiltersBtn = document.getElementById("applyFilters");
+    const resetFiltersBtn = document.getElementById("resetFilters");
+    const filterStats = document.getElementById("filterStats");
 
+    // State variables
     let isEditing = false;
     let currentEditDocId = null;
-    let currentImageFile = null;
-    let existingImageUrl = null;
+    let allChickens = []; // Store all chickens for filtering
 
-    function checkAuth() {
-      const isLoggedIn = sessionStorage.getItem("adminLoggedIn") === "true";
-      if (isLoggedIn) {
-        loginOverlay.style.display = "none";
-        adminContent.style.display = "block";
-        loadChickens();
-      } else {
-        loginOverlay.style.display = "flex";
-        adminContent.style.display = "none";
-      }
-    }
-
-    loginForm.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const username = document.getElementById("username").value.trim();
-      const password = document.getElementById("password").value;
-      
-      if (username === FIXED_USERNAME && password === FIXED_PASSWORD) {
-        sessionStorage.setItem("adminLoggedIn", "true");
-        loginError.style.display = "none";
-        loginOverlay.style.display = "none";
-        adminContent.style.display = "block";
-        loadChickens();
-      } else {
-        loginError.style.display = "block";
-      }
-    });
-
-    logoutBtn.addEventListener("click", () => {
-      sessionStorage.removeItem("adminLoggedIn");
-      loginOverlay.style.display = "flex";
-      adminContent.style.display = "none";
-      resetFormToAdd();
-    });
-
+    // ------------------- Helper Functions -------------------
     function showLoading(show) {
       loadingDiv.style.display = show ? "flex" : "none";
     }
@@ -105,7 +68,7 @@ const firebaseConfig = {
     }
 
     function calculateAge(birthdateString) {
-      if (!birthdateString) return "N/A";
+      if (!birthdateString) return null;
       const birthDate = new Date(birthdateString);
       const today = new Date();
       let years = today.getFullYear() - birthDate.getFullYear();
@@ -120,35 +83,80 @@ const firebaseConfig = {
         years--;
         months += 12;
       }
-      if (years > 0) return `${years}y ${months}m`;
-      if (months > 0) return `${months}m ${days}d`;
-      return `${days}d`;
+      if (years > 0) return { text: `${years}y ${months}m`, category: "adult" };
+      if (months > 6) return { text: `${months}m ${days}d`, category: "juvenile" };
+      if (months > 0) return { text: `${months}m ${days}d`, category: "chick" };
+      return { text: `${days}d`, category: "chick" };
     }
 
-    async function uploadImage(chickenId, file) {
-      if (!file) return null;
-      try {
-        // Create a unique filename
-        const timestamp = Date.now();
-        const safeName = file.name.replace(/[^a-zA-Z0-9.]/g, '_');
-        const imageRef = ref(storage, `chickens/${chickenId}/${timestamp}_${safeName}`);
-        const snapshot = await uploadBytes(imageRef, file);
-        const downloadUrl = await getDownloadURL(snapshot.ref);
-        return downloadUrl;
-      } catch (error) {
-        console.error("Upload error details:", error);
-        throw new Error(`Image upload failed: ${error.message}. Please check Firebase Storage rules.`);
-      }
+    function getAgeCategory(birthdate) {
+      if (!birthdate) return "unknown";
+      const age = calculateAge(birthdate);
+      return age ? age.category : "unknown";
     }
 
-    async function deleteOldImage(imageUrl) {
-      if (!imageUrl) return;
-      try {
-        const oldImageRef = ref(storage, imageUrl);
-        await deleteObject(oldImageRef);
-      } catch (error) {
-        console.warn("Could not delete old image:", error);
+    // Extract unique filter options from chickens
+    function updateFilterOptions(chickens) {
+      const breeds = new Set();
+      const colors = new Set();
+      chickens.forEach(c => {
+        if (c.breed && c.breed.trim()) breeds.add(c.breed);
+        if (c.color && c.color.trim()) colors.add(c.color);
+      });
+      
+      // Populate breed filter
+      breedFilter.innerHTML = '<option value="">All Breeds</option>';
+      Array.from(breeds).sort().forEach(breed => {
+        breedFilter.innerHTML += `<option value="${escapeHtml(breed)}">${escapeHtml(breed)}</option>`;
+      });
+      
+      // Populate color filter
+      colorFilter.innerHTML = '<option value="">All Colors</option>';
+      Array.from(colors).sort().forEach(color => {
+        colorFilter.innerHTML += `<option value="${escapeHtml(color)}">${escapeHtml(color)}</option>`;
+      });
+    }
+
+    // Apply filters to chicken list
+    function applyFilters() {
+      const selectedBreed = breedFilter.value;
+      const selectedColor = colorFilter.value;
+      const selectedAge = ageFilter.value;
+      
+      let filtered = [...allChickens];
+      
+      if (selectedBreed) {
+        filtered = filtered.filter(c => c.breed === selectedBreed);
       }
+      if (selectedColor) {
+        filtered = filtered.filter(c => c.color === selectedColor);
+      }
+      if (selectedAge) {
+        filtered = filtered.filter(c => getAgeCategory(c.birthdate) === selectedAge);
+      }
+      
+      filterStats.textContent = `Showing ${filtered.length} of ${allChickens.length} chickens`;
+      renderChickenCards(filtered);
+    }
+
+    function resetFilters() {
+      breedFilter.value = "";
+      colorFilter.value = "";
+      ageFilter.value = "";
+      filterStats.textContent = `Showing ${allChickens.length} of ${allChickens.length} chickens`;
+      renderChickenCards(allChickens);
+    }
+
+    // Format weight with unit
+    function formatWeight(weight) {
+      if (!weight) return "Not recorded";
+      return `${weight} kg`;
+    }
+
+    // Format height with unit
+    function formatHeight(height) {
+      if (!height) return "Not recorded";
+      return `${height} cm`;
     }
 
     async function loadChickens() {
@@ -156,12 +164,14 @@ const firebaseConfig = {
       try {
         const q = query(chickensCollection, orderBy("name", "asc"));
         const querySnapshot = await getDocs(q);
-        const chickens = [];
+        allChickens = [];
         querySnapshot.forEach((docSnap) => {
-          chickens.push({ id: docSnap.id, ...docSnap.data() });
+          allChickens.push({ id: docSnap.id, ...docSnap.data() });
         });
-        renderChickenCards(chickens);
-        emptyState.style.display = chickens.length === 0 ? "block" : "none";
+        updateFilterOptions(allChickens);
+        filterStats.textContent = `Showing ${allChickens.length} of ${allChickens.length} chickens`;
+        renderChickenCards(allChickens);
+        emptyState.style.display = allChickens.length === 0 ? "block" : "none";
       } catch (error) {
         console.error("Error loading chickens: ", error);
         chickenListDiv.innerHTML = `<div class="error-message">⚠️ Failed to load chickens. ${error.message}</div>`;
@@ -173,46 +183,65 @@ const firebaseConfig = {
 
     function renderChickenCards(chickens) {
       if (!chickens.length) {
-        chickenListDiv.innerHTML = "";
+        chickenListDiv.innerHTML = `<div class="empty-filter-result">🐔 No chickens match the current filters</div>`;
         return;
       }
-      chickenListDiv.innerHTML = chickens.map(chicken => `
+      
+      chickenListDiv.innerHTML = chickens.map(chicken => {
+        const ageInfo = calculateAge(chicken.birthdate);
+        const ageText = ageInfo ? ageInfo.text : "N/A";
+        const ageCategory = getAgeCategory(chicken.birthdate);
+        const ageBadge = ageCategory === "chick" ? "🐣" : (ageCategory === "juvenile" ? "🐤" : "🐓");
+        
+        return `
         <div class="chicken-card" data-id="${chicken.id}">
           <div class="card-header">
-            <div class="card-title-area">
+            <div class="header-info">
               <h3>🐔 ${escapeHtml(chicken.name || "Unnamed")}</h3>
               <span class="chicken-id">#${escapeHtml(chicken.chickenId || "—")}</span>
+              ${ageText !== "N/A" ? `<span class="age-badge">${ageBadge} ${ageText}</span>` : ""}
             </div>
             <div class="card-actions">
-              <button class="edit-btn" data-id="${chicken.id}">✏️ Edit</button>
-              <button class="delete-btn" data-id="${chicken.id}">🗑️ Delete</button>
+              <button class="edit-btn" data-id="${chicken.id}" data-action="edit">✏️ Edit</button>
+              <button class="delete-btn" data-id="${chicken.id}" data-action="delete">🗑️ Delete</button>
             </div>
           </div>
-          ${chicken.imageUrl ? `<div class="card-image"><img src="${escapeHtml(chicken.imageUrl)}" alt="${escapeHtml(chicken.name)}" loading="lazy" onerror="this.style.display='none'"></div>` : ''}
           <div class="card-details">
-            <div class="detail-row"><span class="detail-label">🐣 Breed:</span> ${escapeHtml(chicken.breed || "Mixed")}</div>
-            <div class="detail-row"><span class="detail-label">📅 Birthdate:</span> ${formatDate(chicken.birthdate)} ${chicken.birthdate ? `(Age: ${calculateAge(chicken.birthdate)})` : ""}</div>
+            <div class="detail-row"><span class="detail-label">🧬 Breed:</span> ${escapeHtml(chicken.breed || "Mixed")}</div>
+            <div class="detail-row"><span class="detail-label">📅 Birthdate:</span> ${formatDate(chicken.birthdate)}</div>
             <div class="detail-row"><span class="detail-label">🎨 Color:</span> ${escapeHtml(chicken.color || "Not specified")}</div>
-            <div class="detail-row"><span class="detail-label">⚖️ Weight:</span> ${chicken.weight ? escapeHtml(chicken.weight) + " kg" : "Not recorded"}</div>
-            <div class="detail-row"><span class="detail-label">📏 Height:</span> ${chicken.height ? escapeHtml(chicken.height) + " cm" : "Not recorded"}</div>
+            <div class="detail-row metric-row"><span class="detail-label">⚖️ Weight:</span> ${formatWeight(chicken.weight)}</div>
+            <div class="detail-row metric-row"><span class="detail-label">📏 Height:</span> ${formatHeight(chicken.height)}</div>
             ${chicken.notes ? `<div class="detail-row notes-row"><span class="detail-label">📝 Notes:</span> ${escapeHtml(chicken.notes)}</div>` : ""}
           </div>
+          <div class="card-metrics">
+            <div class="metric-indicator">
+              <span class="metric-icon">⚖️</span>
+              <span class="metric-value">${chicken.weight ? chicken.weight + ' kg' : '—'}</span>
+            </div>
+            <div class="metric-indicator">
+              <span class="metric-icon">📏</span>
+              <span class="metric-value">${chicken.height ? chicken.height + ' cm' : '—'}</span>
+            </div>
+          </div>
         </div>
-      `).join("");
+      `}).join("");
 
+      // Attach event listeners
       document.querySelectorAll(".edit-btn").forEach(btn => {
         btn.addEventListener("click", (e) => {
+          e.stopPropagation();
           const id = btn.getAttribute("data-id");
-          const chicken = chickens.find(c => c.id === id);
+          const chicken = allChickens.find(c => c.id === id);
           if (chicken) populateFormForEdit(chicken);
         });
       });
       document.querySelectorAll(".delete-btn").forEach(btn => {
         btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
           const id = btn.getAttribute("data-id");
-          const chicken = chickens.find(c => c.id === id);
-          if (confirm(`Remove "${chicken.name}" from the coop?`)) {
-            await deleteChicken(id, chicken.imageUrl);
+          if (confirm("Remove this chicken from the coop? Data will be lost.")) {
+            await deleteChicken(id);
           }
         });
       });
@@ -231,7 +260,6 @@ const firebaseConfig = {
     function populateFormForEdit(chicken) {
       isEditing = true;
       currentEditDocId = chicken.id;
-      existingImageUrl = chicken.imageUrl || null;
       formTitle.textContent = "✏️ Edit Chicken Details";
       cancelEditBtn.style.display = "inline-block";
       chickenIdInput.value = chicken.chickenId || "";
@@ -242,50 +270,17 @@ const firebaseConfig = {
       weightInput.value = chicken.weight || "";
       heightInput.value = chicken.height || "";
       notesInput.value = chicken.notes || "";
-      
-      if (existingImageUrl) {
-        currentImagePreview.style.display = "flex";
-        currentImagePreview.querySelector("img").src = existingImageUrl;
-      } else {
-        currentImagePreview.style.display = "none";
-      }
-      currentImageFile = null;
-      imageInput.value = "";
       document.querySelector(".form-panel").scrollIntoView({ behavior: "smooth" });
     }
 
     function resetFormToAdd() {
       isEditing = false;
       currentEditDocId = null;
-      existingImageUrl = null;
-      currentImageFile = null;
       formTitle.textContent = "🐤 Register New Chicken";
       cancelEditBtn.style.display = "none";
       chickenForm.reset();
-      currentImagePreview.style.display = "none";
-      imageInput.value = "";
+      chickenIdInput.value = "";
     }
-
-    imageInput.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) {
-        currentImageFile = e.target.files[0];
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          currentImagePreview.style.display = "flex";
-          currentImagePreview.querySelector("img").src = event.target.result;
-        };
-        reader.readAsDataURL(currentImageFile);
-      }
-    });
-
-    window.removeImage = function() {
-      currentImageFile = null;
-      if (!isEditing) {
-        existingImageUrl = null;
-      }
-      currentImagePreview.style.display = "none";
-      imageInput.value = "";
-    };
 
     async function saveChicken(event) {
       event.preventDefault();
@@ -300,34 +295,20 @@ const firebaseConfig = {
         return;
       }
       
+      const chickenData = {
+        chickenId: chickenIdValue,
+        name: nameValue,
+        breed: breedInput.value.trim() || "Unknown breed",
+        birthdate: birthdateInput.value,
+        color: colorInput.value.trim() || "Not specified",
+        weight: weightInput.value ? parseFloat(weightInput.value) : null,
+        height: heightInput.value ? parseFloat(heightInput.value) : null,
+        notes: notesInput.value.trim(),
+        updatedAt: new Date().toISOString()
+      };
+
       showLoading(true);
       try {
-        let finalImageUrl = existingImageUrl;
-        
-        if (currentImageFile) {
-          const tempId = isEditing ? currentEditDocId : `temp_${Date.now()}`;
-          const newImageUrl = await uploadImage(tempId, currentImageFile);
-          if (newImageUrl) {
-            if (isEditing && existingImageUrl) {
-              await deleteOldImage(existingImageUrl);
-            }
-            finalImageUrl = newImageUrl;
-          }
-        }
-
-        const chickenData = {
-          chickenId: chickenIdValue,
-          name: nameValue,
-          breed: breedInput.value.trim() || "Unknown breed",
-          birthdate: birthdateInput.value || null,
-          color: colorInput.value.trim() || "Not specified",
-          weight: weightInput.value.trim() || null,
-          height: heightInput.value.trim() || null,
-          notes: notesInput.value.trim() || null,
-          imageUrl: finalImageUrl,
-          updatedAt: new Date().toISOString()
-        };
-
         if (isEditing && currentEditDocId) {
           const docRef = doc(db, "chickens", currentEditDocId);
           await updateDoc(docRef, chickenData);
@@ -340,18 +321,15 @@ const firebaseConfig = {
         await loadChickens();
       } catch (error) {
         console.error("Error saving chicken: ", error);
-        alert(`Error: ${error.message}\n\nMake sure Firebase Storage rules allow write access. Go to Firebase Console → Storage → Rules and set: allow read, write: if true;`);
+        alert(`Error saving data: ${error.message}`);
       } finally {
         showLoading(false);
       }
     }
 
-    async function deleteChicken(id, imageUrl) {
+    async function deleteChicken(id) {
       showLoading(true);
       try {
-        if (imageUrl) {
-          await deleteOldImage(imageUrl);
-        }
         const docRef = doc(db, "chickens", id);
         await deleteDoc(docRef);
         await loadChickens();
@@ -364,115 +342,515 @@ const firebaseConfig = {
       }
     }
 
-    cancelEditBtn.addEventListener("click", resetFormToAdd);
+    // Event listeners
+    cancelEditBtn.addEventListener("click", () => resetFormToAdd());
     chickenForm.addEventListener("submit", saveChicken);
-    checkAuth();
+    applyFiltersBtn.addEventListener("click", applyFilters);
+    resetFiltersBtn.addEventListener("click", resetFilters);
+
+    // Initial load
+    loadChickens();
   </script>
 
   <style>
-    /* Same CSS as before - kept for brevity */
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: 'Inter', sans-serif; background: linear-gradient(145deg, #fef9e6 0%, #fff5e0 100%); color: #2e241f; min-height: 100vh; }
-    .login-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); backdrop-filter: blur(8px); display: flex; align-items: center; justify-content: center; z-index: 1000; }
-    .login-card { background: white; border-radius: 2rem; padding: 2.5rem; max-width: 400px; width: 90%; text-align: center; }
-    .login-card h2 { color: #d45a1a; margin-bottom: 1.5rem; }
-    .login-card input { width: 100%; padding: 12px 16px; margin: 10px 0; border: 2px solid #f0dbb4; border-radius: 40px; }
-    .login-card button { width: 100%; background: #e67e22; color: white; border: none; padding: 12px; border-radius: 40px; font-weight: bold; cursor: pointer; }
-    .login-error { color: #e74c3c; font-size: 0.85rem; margin-top: 10px; display: none; }
-    .admin-content { display: none; }
-    .app-container { max-width: 1400px; margin: 0 auto; padding: 2rem 1.5rem; }
-    .admin-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem; }
-    .logo-area h1 { font-size: 2rem; background: linear-gradient(135deg, #d45a1a, #f39c12); -webkit-background-clip: text; background-clip: text; color: transparent; }
-    .logout-btn { background: #f1e2c6; border: none; padding: 10px 24px; border-radius: 40px; cursor: pointer; }
-    .tracker-grid { display: flex; flex-wrap: wrap; gap: 2rem; }
-    .form-panel { flex: 1.2; min-width: 300px; }
-    .list-panel { flex: 2.2; min-width: 320px; }
-    .form-card, .list-header { background: rgba(255, 248, 235, 0.95); border-radius: 2rem; padding: 1.5rem; border: 1px solid #ffe3b5; }
-    .form-card h2 { font-size: 1.6rem; color: #c2591c; margin-bottom: 1.5rem; }
-    .form-group { margin-bottom: 1rem; display: flex; flex-direction: column; }
-    .form-row { display: flex; gap: 1rem; flex-wrap: wrap; }
-    .form-row .form-group { flex: 1; }
-    label { font-weight: 600; margin-bottom: 5px; color: #5a3e2b; }
-    input, textarea { padding: 10px 14px; border-radius: 24px; border: 1.5px solid #f0dbb4; }
-    .image-preview { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
-    .image-preview img { width: 80px; height: 80px; object-fit: cover; border-radius: 16px; }
-    .button-group { display: flex; gap: 12px; margin-top: 20px; }
-    .btn-primary { background: #e67e22; border: none; padding: 12px 24px; border-radius: 40px; color: white; cursor: pointer; flex: 1; }
-    .btn-secondary { background: #f1e2c6; border: none; padding: 12px 24px; border-radius: 40px; cursor: pointer; }
-    #cancelEdit { display: none; }
-    .chicken-grid { display: flex; flex-direction: column; gap: 1rem; }
-    .chicken-card { background: white; border-radius: 1.5rem; padding: 1.2rem; border-left: 8px solid #f5bc70; }
-    .card-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-    .card-image img { width: 100%; max-height: 200px; object-fit: cover; border-radius: 1rem; margin: 10px 0; }
-    .card-details { display: flex; flex-wrap: wrap; gap: 10px; }
-    .detail-row { background: #fefaf3; padding: 4px 12px; border-radius: 40px; font-size: 0.85rem; }
-    .detail-label { font-weight: 700; color: #ad6939; }
-    .edit-btn, .delete-btn { background: none; border: none; padding: 6px 12px; border-radius: 30px; cursor: pointer; }
-    .edit-btn { background: #fef1df; color: #d97325; }
-    .delete-btn { background: #ffe6e3; color: #c25a3a; }
-    .empty-state { text-align: center; padding: 3rem; background: #fff6ea; border-radius: 2rem; }
-    .loading-spinner { display: flex; justify-content: center; padding: 2rem; }
-    .spinner { width: 36px; height: 36px; border: 4px solid #f3d9b5; border-top: 4px solid #e67e22; border-radius: 50%; animation: spin 0.7s linear infinite; }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .error-message { background: #ffe1db; padding: 1rem; border-radius: 1rem; color: #b13e1a; text-align: center; }
-    footer { text-align: center; margin-top: 2rem; color: #c99e71; }
-    @media (max-width: 720px) { .app-container { padding: 1rem; } .form-row { flex-direction: column; } }
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background: linear-gradient(145deg, #fef9e6 0%, #fff5e0 100%);
+      color: #2e241f;
+      padding: 2rem 1.5rem;
+    }
+
+    .app-container {
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 2rem;
+    }
+    .header h1 {
+      font-size: 2.5rem;
+      background: linear-gradient(135deg, #d45a1a, #f39c12);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .admin-badge {
+      background: #e67e22;
+      color: white;
+      font-size: 0.7rem;
+      padding: 4px 12px;
+      border-radius: 30px;
+      margin-left: 12px;
+      vertical-align: middle;
+    }
+    .subhead {
+      color: #7f5e3c;
+      font-weight: 500;
+      margin-top: 8px;
+    }
+
+    .tracker-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2rem;
+    }
+    .form-panel {
+      flex: 1.2;
+      min-width: 300px;
+    }
+    .list-panel {
+      flex: 2.2;
+      min-width: 380px;
+    }
+
+    /* Filter Bar */
+    .filter-bar {
+      background: white;
+      border-radius: 1.5rem;
+      padding: 1rem 1.5rem;
+      margin-bottom: 1.5rem;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.05);
+      border: 1px solid #ffe3b5;
+    }
+    .filter-title {
+      font-weight: 700;
+      color: #c2591c;
+      margin-bottom: 0.8rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      align-items: flex-end;
+    }
+    .filter-item {
+      flex: 1;
+      min-width: 140px;
+    }
+    .filter-item label {
+      display: block;
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: #ad6939;
+      margin-bottom: 4px;
+      text-transform: uppercase;
+    }
+    .filter-item select {
+      width: 100%;
+      padding: 8px 12px;
+      border-radius: 30px;
+      border: 1.5px solid #f0dbb4;
+      background: #fefaf5;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .filter-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .filter-btn {
+      background: #e67e22;
+      border: none;
+      padding: 8px 18px;
+      border-radius: 30px;
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.8rem;
+    }
+    .filter-btn.reset {
+      background: #f1e2c6;
+      color: #7b4a2a;
+    }
+    .filter-stats {
+      margin-top: 0.8rem;
+      font-size: 0.75rem;
+      color: #b8864b;
+      font-weight: 500;
+    }
+
+    .form-card, .list-header {
+      background: rgba(255, 248, 235, 0.95);
+      border-radius: 2rem;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.08);
+      padding: 1.5rem 1.8rem;
+      border: 1px solid #ffe3b5;
+    }
+    .form-card h2 {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 1.7rem;
+      font-weight: 600;
+      color: #c2591c;
+      margin-bottom: 1.5rem;
+      border-left: 6px solid #f5b042;
+      padding-left: 1rem;
+    }
+    .form-row {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+    .form-group {
+      margin-bottom: 1.2rem;
+      flex: 1;
+      min-width: 120px;
+    }
+    .form-group label {
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #5a3e2b;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.85rem;
+    }
+    .form-group input, .form-group textarea {
+      padding: 10px 14px;
+      border-radius: 24px;
+      border: 1.5px solid #f0dbb4;
+      background: white;
+      font-family: inherit;
+      width: 100%;
+    }
+    .form-group input:focus, .form-group textarea:focus {
+      border-color: #e67e22;
+      outline: none;
+    }
+    .button-group {
+      display: flex;
+      gap: 12px;
+      margin-top: 20px;
+    }
+    .btn-primary {
+      background: #e67e22;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 40px;
+      font-weight: 700;
+      color: white;
+      cursor: pointer;
+      flex: 1;
+    }
+    .btn-secondary {
+      background: #f1e2c6;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 40px;
+      font-weight: 600;
+      color: #7b4a2a;
+      cursor: pointer;
+    }
+    #cancelEdit {
+      display: none;
+    }
+
+    .list-header {
+      margin-bottom: 1rem;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .list-header h3 {
+      font-size: 1.6rem;
+      color: #b4581c;
+    }
+    .refresh-btn {
+      background: #f4e5d2;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 40px;
+      cursor: pointer;
+    }
+
+    .chicken-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+    .chicken-card {
+      background: white;
+      border-radius: 1.5rem;
+      padding: 1.2rem 1.4rem;
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.05);
+      border-left: 8px solid #f5bc70;
+      transition: all 0.2s;
+      position: relative;
+    }
+    .chicken-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 20px rgba(0, 0, 0, 0.08);
+    }
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .header-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .header-info h3 {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: #4c2f1a;
+    }
+    .chicken-id {
+      background: #f7e9da;
+      padding: 4px 12px;
+      border-radius: 50px;
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: #b45f2b;
+    }
+    .age-badge {
+      background: #fff0df;
+      padding: 4px 10px;
+      border-radius: 50px;
+      font-size: 0.7rem;
+      font-weight: 600;
+    }
+    .card-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .edit-btn, .delete-btn {
+      background: none;
+      border: none;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 5px 12px;
+      border-radius: 30px;
+    }
+    .edit-btn {
+      background: #fef1df;
+      color: #d97325;
+    }
+    .delete-btn {
+      background: #ffe6e3;
+      color: #c25a3a;
+    }
+    .card-details {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .detail-row {
+      background: #fefaf3;
+      padding: 4px 12px;
+      border-radius: 40px;
+      font-size: 0.85rem;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    .metric-row {
+      background: #fef0e2;
+    }
+    .detail-label {
+      font-weight: 700;
+      color: #ad6939;
+    }
+    .notes-row {
+      width: 100%;
+      background: #fef5ea;
+    }
+    .card-metrics {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid #f0e0ca;
+      display: flex;
+      gap: 1rem;
+    }
+    .metric-indicator {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #f7f0e4;
+      padding: 4px 12px;
+      border-radius: 30px;
+      font-size: 0.8rem;
+    }
+    .empty-state, .empty-filter-result {
+      text-align: center;
+      background: #fff6ea;
+      border-radius: 2rem;
+      padding: 3rem 1rem;
+      color: #ab8a64;
+    }
+    .loading-spinner {
+      display: flex;
+      justify-content: center;
+      padding: 2rem;
+    }
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 4px solid #f3d9b5;
+      border-top: 4px solid #e67e22;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .error-message {
+      background: #ffe1db;
+      padding: 1rem;
+      border-radius: 1rem;
+      color: #b13e1a;
+    }
+    footer {
+      text-align: center;
+      margin-top: 3rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid #f0dfc2;
+      font-size: 0.8rem;
+      color: #c99e71;
+    }
+    @media (max-width: 760px) {
+      body { padding: 1rem; }
+      .filter-group { flex-direction: column; }
+      .filter-actions { width: 100%; }
+    }
   </style>
 </head>
 <body>
-  <div id="loginOverlay" class="login-overlay">
-    <div class="login-card">
-      <h2>🐓 Admin Access</h2>
-      <form id="loginForm">
-        <input type="text" id="username" placeholder="Username" required>
-        <input type="password" id="password" placeholder="Password" required>
-        <button type="submit">Login to Dashboard</button>
-        <div id="loginError" class="login-error">❌ Invalid credentials. Use admin / chicken123</div>
-      </form>
-    </div>
+<div class="app-container">
+  <div class="header">
+    <h1>
+      <span>🐓</span> Clucky Tracker Pro
+      <span class="admin-badge">ADMIN DASHBOARD</span>
+    </h1>
+    <div class="subhead">Track weight, height, health metrics & intelligent filtering</div>
   </div>
 
-  <div id="adminContent" class="admin-content">
-    <div class="app-container">
-      <div class="admin-header">
-        <div class="logo-area"><h1>🐔 Clucky Tracker Admin</h1></div>
-        <button id="logoutBtn" class="logout-btn">🚪 Logout</button>
+  <div class="tracker-grid">
+    <!-- Left: Form Panel with Weight & Height -->
+    <div class="form-panel">
+      <div class="form-card">
+        <h2 id="formTitle">🐤 Register New Chicken</h2>
+        <form id="chickenForm">
+          <div class="form-row">
+            <div class="form-group">
+              <label>🏷️ Chicken ID *</label>
+              <input type="text" id="chickenId" placeholder="CH-101" required>
+            </div>
+            <div class="form-group">
+              <label>🐔 Name *</label>
+              <input type="text" id="name" placeholder="Nugget" required>
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>🧬 Breed</label>
+              <input type="text" id="breed" placeholder="Rhode Island Red">
+            </div>
+            <div class="form-group">
+              <label>📆 Birthdate</label>
+              <input type="date" id="birthdate">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>🎨 Color</label>
+              <input type="text" id="color" placeholder="Golden brown">
+            </div>
+            <div class="form-group">
+              <label>⚖️ Weight (kg)</label>
+              <input type="number" step="0.1" id="weight" placeholder="2.5">
+            </div>
+            <div class="form-group">
+              <label>📏 Height (cm)</label>
+              <input type="number" step="0.5" id="height" placeholder="25">
+            </div>
+          </div>
+          <div class="form-group">
+            <label>📋 Notes</label>
+            <textarea id="notes" placeholder="Health, egg production, personality..."></textarea>
+          </div>
+          <div class="button-group">
+            <button type="submit" class="btn-primary">💾 Save Chicken</button>
+            <button type="button" id="cancelEdit" class="btn-secondary">↩️ Cancel</button>
+          </div>
+        </form>
       </div>
-      <div class="tracker-grid">
-        <div class="form-panel">
-          <div class="form-card">
-            <h2 id="formTitle">🐤 Register New Chicken</h2>
-            <form id="chickenForm">
-              <div class="form-row">
-                <div class="form-group"><label>🏷️ Chicken ID *</label><input type="text" id="chickenId" required></div>
-                <div class="form-group"><label>🐔 Name *</label><input type="text" id="name" required></div>
-              </div>
-              <div class="form-row">
-                <div class="form-group"><label>🧬 Breed</label><input type="text" id="breed"></div>
-                <div class="form-group"><label>📆 Birthdate</label><input type="date" id="birthdate"></div>
-              </div>
-              <div class="form-row">
-                <div class="form-group"><label>🎨 Color</label><input type="text" id="color"></div>
-                <div class="form-group"><label>⚖️ Weight (kg)</label><input type="number" step="0.1" id="weight"></div>
-              </div>
-              <div class="form-row">
-                <div class="form-group"><label>📏 Height (cm)</label><input type="number" step="0.5" id="height"></div>
-              </div>
-              <div class="form-group"><label>📋 Notes</label><textarea id="notes" rows="2"></textarea></div>
-              <div id="currentImagePreview" class="image-preview" style="display:none;"><img alt="Preview"><button type="button" class="remove-img-btn" onclick="removeImage()">Remove</button></div>
-              <div class="button-group"><button type="submit" class="btn-primary">💾 Save</button><button type="button" id="cancelEdit" class="btn-secondary">Cancel</button></div>
-            </form>
+    </div>
+
+    <!-- Right: List Panel with Filters -->
+    <div class="list-panel">
+      <div class="list-header">
+        <h3>🐥 My Flock <span>🐤</span></h3>
+        <button class="refresh-btn" onclick="location.reload()">⟳ Refresh</button>
+      </div>
+      
+      <!-- Filter Section -->
+      <div class="filter-bar">
+        <div class="filter-title">🔍 Filter Flock</div>
+        <div class="filter-group">
+          <div class="filter-item">
+            <label>Breed</label>
+            <select id="breedFilter">
+              <option value="">All Breeds</option>
+            </select>
+          </div>
+          <div class="filter-item">
+            <label>Color</label>
+            <select id="colorFilter">
+              <option value="">All Colors</option>
+            </select>
+          </div>
+          <div class="filter-item">
+            <label>Age Group</label>
+            <select id="ageFilter">
+              <option value="">All Ages</option>
+              <option value="chick">🐣 Chick (0-6 months)</option>
+              <option value="juvenile">🐤 Juvenile (6-12 months)</option>
+              <option value="adult">🐓 Adult (1+ years)</option>
+            </select>
+          </div>
+          <div class="filter-actions">
+            <button id="applyFilters" class="filter-btn">Apply</button>
+            <button id="resetFilters" class="filter-btn reset">Reset</button>
           </div>
         </div>
-        <div class="list-panel">
-          <div class="list-header"><h3>🐥 My Flock</h3><button class="refresh-btn" onclick="location.reload()">⟳ Refresh</button></div>
-          <div id="chickenList" class="chicken-grid"></div>
-          <div id="emptyState" class="empty-state" style="display:none;">🐣 No chickens yet!</div>
-          <div id="loading" class="loading-spinner" style="display:none;"><div class="spinner"></div></div>
-        </div>
+        <div id="filterStats" class="filter-stats">Loading...</div>
       </div>
-      <footer>Login: admin / chicken123 | Fix CORS: Update Firebase Storage rules to allow write access</footer>
+
+      <div id="chickenList" class="chicken-grid"></div>
+      <div id="emptyState" class="empty-state" style="display: none;">
+        🐣 No chickens added yet! Use the form to register your first chick.
+      </div>
+      <div id="loading" class="loading-spinner" style="display: none;">
+        <div class="spinner"></div>
+      </div>
     </div>
   </div>
+  <footer>
+    🌾 Admin Dashboard • Track weight (kg), height (cm), birthdates, and filter by breed, color & age.
+  </footer>
+</div>
 </body>
 </html>
